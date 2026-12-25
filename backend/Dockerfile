@@ -26,7 +26,7 @@ PY
 COPY src/ src/
 COPY configs/ configs/
 COPY app.py api.py main.py ./
-COPY web_api.py ./
+COPY web_api.py gateway.py ./
 USER receipt
 ENV VIETRECEIPT_PRELOAD=1
 EXPOSE 8000

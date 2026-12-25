@@ -1,12 +1,14 @@
 # VietReceipt
 
-Đọc hóa đơn JPEG, PNG bằng trình duyệt và xuất JSON, Excel, ảnh vùng nhận diện. Giao diện chạy trên Vercel. FastAPI chạy OCR trên máy chủ Docker x86-64 riêng. Trình duyệt gửi ảnh trực tiếp đến máy chủ này để giữ nguyên ảnh đầu vào, tối đa 30 MiB.
+Đọc hóa đơn JPEG, PNG bằng trình duyệt và xuất JSON, Excel, ảnh vùng nhận diện. Giao diện chạy trên Vercel. FastAPI nhận ảnh và gọi bộ xử lý OCR trên Modal. Có thể tự chạy bằng Docker x86-64. Trình duyệt gửi ảnh trực tiếp đến máy chủ này để giữ nguyên ảnh đầu vào, tối đa 30 MiB.
 
 **Cần cả hai dịch vụ để nhận diện.** Repo chứa mã ứng dụng. Các gói model riêng, ảnh người dùng và khóa truy cập được giữ ngoài Git. Bản Docker CPU sử dụng PaddleOCR, Tesseract, VietOCR, TATR và Header KIE. Gói OCR vượt [giới hạn kích thước thông thường của Vercel Functions](https://vercel.com/docs/functions/limitations).
 
 ## 1. Import vào Vercel
 
-[Import repo VietReceipt_deploy](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fphamduyductam-design%2FVietReceipt_deploy) hoặc chọn **Add New → Project** và chọn repo GitHub hiện tại.
+Tên miền chính `vietreceipt-deploy.vercel.app` dùng địa chỉ Modal mặc định trong `build.mjs`. Biến `OCR_API_URL` ưu tiên hơn địa chỉ mặc định. Bản sao dự án và bản xem trước cần cấu hình máy chủ riêng.
+
+[Import repo vietreceipt-deploy](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fphamduyductam-design%2Fvietreceipt-deploy) hoặc chọn **Add New → Project** và chọn repo GitHub hiện tại.
 
 | Thiết lập | Giá trị |
 | --- | --- |
@@ -18,7 +20,16 @@
 
 Thay ví dụ bằng địa chỉ HTTPS gốc của API, bỏ phần /predict. Địa chỉ này công khai trong config.json. Nếu chưa có máy chủ, vẫn có thể deploy để lấy tên miền giao diện. Trang sẽ báo chưa cấu hình. Sau khi đặt biến cho Production, bấm **Redeploy**. [Tài liệu cấu hình Vercel](https://vercel.com/docs/project-configuration/vercel-json).
 
-## 2. Khởi động máy chủ OCR
+## 2. Triển khai OCR trên Modal
+
+Trong workspace của bạn, kiểm tra tín dụng và giới hạn chi ở **Usage & billing** trước khi triển khai. Nếu chỉ dùng miễn phí, giữ mức chi ngoài tín dụng bằng 0. Dịch vụ có thể tạm dừng khi hết hạn mức.
+
+1. Dùng Python 3.11, cài `pip install modal==1.7.1`, đăng nhập với `python -m modal token new`. Tạo Modal Secret tên `vietreceipt-access` có khóa `OCR_ACCESS_CODE`. Dùng mã ngẫu nhiên đủ dài, chỉ chia sẻ riêng với người dùng. Không nhập token CLI vào trang VietReceipt.
+2. Trong `backend/`, chạy `python stage_runtime.py D:/VietReceipt_FullSystem D:/private-runtime` với bộ model đầy đủ và đường dẫn đích mới bên ngoài Git. Chỉ dùng thư mục do lệnh này tạo. Gói hiện tại dùng Reader và phân vùng dự phòng như bản CPU.
+3. Đặt `$env:VIETRECEIPT_RUNTIME='D:/private-runtime'` trong PowerShell. Kiểm tra biến `origin` trong `modal_app.py` trùng tên miền Vercel. Chạy `python -m modal deploy modal_app.py`. Cập nhật địa chỉ HTTPS của hàm web trên Vercel nếu thay đổi.
+4. Mở web và thử ảnh. `/health` kiểm tra cổng API. Chỉ yêu cầu hợp lệ đến `/predict` mới gọi máy xử lý AI. Máy OCR chạy tối đa một bản, 4 CPU và 8 GiB RAM, có thể về 0 khi rảnh. Lượt đầu cần thêm thời gian nạp model. Có thể chạy `python -m modal app stop vietreceipt` để ngừng dịch vụ.
+
+## 3. Tự chạy máy chủ OCR bằng Docker
 
 Dùng Docker Compose v2. API mặc định giới hạn ở 4 vCPU, 8 GiB RAM, nạp model trước khi nhận ảnh và cho phép một ảnh đang xử lý cùng một ảnh chờ. Dành thêm tài nguyên cho hệ điều hành và quá trình build.
 
@@ -51,7 +62,7 @@ ocr.example.com {
 
 Dùng địa chỉ này cho OCR_API_URL. Địa chỉ localhost chỉ phục vụ thử nghiệm trên cùng máy. Khi cần phục vụ nhiều người cùng lúc, cấp đủ CPU và RAM cho từng bản sao API. Mã dùng chung phù hợp cho nhóm nhỏ. Với dịch vụ công cộng, tích hợp đăng nhập và hạn mức theo tài khoản.
 
-## 3. Thử trên localhost
+## 4. Thử trên localhost
 
 Đặt `WEB_ORIGIN=http://127.0.0.1:8080` trong backend/.env, sau đó chạy lại Docker Compose. Tại thư mục gốc dùng Node.js 22+ và Python 3.
 

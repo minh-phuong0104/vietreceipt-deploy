@@ -37,12 +37,13 @@ async function check() {
   try {
     const cfg = await fetch('./config.json', {cache:'no-store'}).then(r => r.json());
     api = cfg.api;
+    $('privacy').hidden = !api || !new URL(api).hostname.endsWith('.modal.run');
     if (!api) {
       message('notice','Chưa cấu hình máy chủ OCR. Quản trị viên cần đặt OCR_API_URL trên Vercel và triển khai lại.');
       $('status').textContent = 'Chưa cấu hình';
       return;
     }
-    const response = await fetch(api+'/health', {signal:AbortSignal.timeout(12000),cache:'no-store',redirect:'error'});
+    const response = await fetch(api+'/health', {signal:AbortSignal.timeout(35000),cache:'no-store',redirect:'error'});
     if (!response.ok || !(await response.json()).ready) throw Error();
     ready = true;
     $('status').textContent = 'Đã kết nối';
@@ -185,14 +186,25 @@ $('form').onsubmit = async e => {
   controls();
   let seconds = 0;
   $('timer').textContent = 'Đang gửi ảnh';
-  const tick = setInterval(()=>{$('timer').textContent = 'Đã chờ '+(++seconds)+' giây';},1000);
+  const tick = setInterval(()=>{
+    seconds++;
+    const text = seconds >= 15 ? 'Lần đầu sau khi máy chủ nghỉ có thể lâu hơn. ' : '';
+    $('timer').textContent = text+'Đã chờ '+seconds+' giây';
+  },1000);
   try {
     const body = new FormData();
     body.append('file',file);
     const response = await fetch(api+'/predict',{method:'POST',headers:{Authorization:'Bearer '+token},
       body,signal:AbortSignal.timeout(180000),redirect:'error',cache:'no-store'});
     if (!response.ok) {
-      const errors = {401:'Mã truy cập chưa đúng.',413:'Ảnh vượt giới hạn của máy chủ.',422:'Không đọc được ảnh này. Hãy thử ảnh khác.',503:'Máy chủ đang bận. Hãy thử lại sau 10 giây.'};
+      const errors = {
+        401:'Mã truy cập chưa đúng.',
+        413:'Ảnh vượt giới hạn của máy chủ.',
+        422:'Không đọc được ảnh này. Hãy thử ảnh khác.',
+        429:'Máy chủ đã đạt giới hạn lượt dùng. Vui lòng thử lại sau.',
+        503:'Máy chủ OCR đang bận hoặc tạm ngừng. Hãy thử lại sau.',
+        504:'Đã hết thời gian chờ máy chủ OCR. Hãy thử lại.'
+      };
       return message('error',errors[response.status] || 'Lỗi xử lý ảnh. Hãy thử lại.');
     }
     await render(await response.json());

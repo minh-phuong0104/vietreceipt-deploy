@@ -17,6 +17,7 @@ button:disabled{cursor:default}
 #status.ready:before{background:#17a581;box-shadow:0 0 0 4px #e1f6f0}
 h1{font-size:clamp(28px,4vw,37px);letter-spacing:-1.25px;margin:36px 0 2px}
 .intro,#empty p,small,#filename,#timer{color:var(--muted)}
+#privacy{font-size:13px;margin-top:10px}
 .columns{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,6fr);gap:24px;margin:26px auto 56px;align-items:start}
 .panel{background:white;border:1px solid var(--line);border-radius:18px;box-shadow:0 4px 12px #203e3c05;min-width:0;padding:24px}
 .heading{margin-bottom:20px}

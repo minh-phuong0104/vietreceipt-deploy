@@ -20,3 +20,4 @@
 !deploy/
 !deploy/vie.traineddata
 !web_api.py
+!gateway.py

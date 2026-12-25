@@ -1,0 +1,63 @@
+"""Exercise the same gateway as the deployed app, without the model or cloud."""
+
+import importlib
+import secrets
+
+import pytest
+from fastapi import UploadFile
+from fastapi.testclient import TestClient
+
+
+@pytest.fixture
+def setup(monkeypatch):
+    origin = "https://vietreceipt-deploy.vercel.app"
+    token = secrets.token_urlsafe(24)
+    monkeypatch.setenv("WEB_ORIGIN", origin)
+    monkeypatch.setenv("OCR_ACCESS_CODE", token)
+    import gateway
+
+    async def predict(file: UploadFile):
+        return {"length": len(await file.read())}
+
+    client = TestClient(importlib.reload(gateway).create_app(predict))
+    return client, origin, {"Origin": origin, "Authorization": "Bearer " + token}
+
+
+def test_public_endpoints(setup):
+    client, origin, headers = setup
+    assert client.get("/health").json() == {"ready": True}
+    for path in ("/docs", "/predict-batch", "/openapi.json"):
+        assert client.get(path).status_code == 404
+    result = client.post(
+        "/predict", files={"file": ("demo.jpg", b"data")}, headers=headers
+    )
+    assert result.json() == {"length": 4}
+    assert result.headers["access-control-allow-origin"] == origin
+    assert result.headers["cache-control"] == "no-store"
+
+
+def test_access(setup):
+    client, origin, headers = setup
+    for token in ("", "Bearer wrong"):
+        resp = client.post(
+            "/predict", headers={"Origin": origin, "Authorization": token}
+        )
+        assert resp.status_code == 401
+        assert resp.headers["access-control-allow-origin"] == origin
+    for length in ("-1", "102400000", "x"):
+        resp = client.post("/predict", headers={**headers, "content-length": length})
+        assert resp.status_code == 413
+
+
+def test_cors(setup):
+    client, origin, _ = setup
+    for site, expected in ((origin, 200), (origin + ".example.org", 400)):
+        resp = client.options(
+            "/predict",
+            headers={
+                "Origin": site,
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "authorization,content-type",
+            },
+        )
+        assert resp.status_code == expected

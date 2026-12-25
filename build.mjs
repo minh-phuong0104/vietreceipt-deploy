@@ -1,6 +1,9 @@
 import { mkdir, copyFile, writeFile } from 'node:fs/promises';
 
-const value = process.env.OCR_API_URL?.trim();
+const production = process.env.VERCEL_PROJECT_PRODUCTION_URL === 'vietreceipt-deploy.vercel.app'
+  && process.env.VERCEL_ENV === 'production';
+const value = process.env.OCR_API_URL?.trim()
+  || (production ? 'https://phamduyductam-design--vietreceipt-web.us-east.modal.run' : '');
 let api = '';
 if (value) {
   const url = new URL(value);
