@@ -1,0 +1,24 @@
+header: models/header
+layout: models/layout/PP-DocLayoutV3_safetensors
+kie: models/kie
+table: models/table
+footer: models/footer-integration/output/vietreceipt-terminal
+footer_models: models/footer-integration/output/vietreceipt-terminal/footer-paddle-cache/official_models
+header_ocr: models/footer-integration/output/vietreceipt-terminal/bundles/HEADER-CHECKPOINT-TICH-HOP/models/vietocr-pos
+kie_packages: .kie5
+tesseract: 'C:\Program Files\Tesseract-OCR'
+allow_local_reader_fallback: true
+deskew: true
+vat_included: null
+tolerance_vnd: 1
+threads: 4
+paddle_threads: 8
+paddle_onednn: true
+device: cpu
+reader_models: models/header/pipeline/models/paddle-reader/official_models
+reader_python: .reader/Scripts/python.exe
+footer_python: .paddle/Scripts/python.exe
+footer_ocr_mode: tuned
+reader_det: PP-OCRv3_mobile_det
+reader_rec: latin_PP-OCRv3_mobile_rec
+footer_max_side: 1800

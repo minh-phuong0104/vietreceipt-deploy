@@ -1,0 +1,18 @@
+import { mkdir, copyFile, writeFile } from 'node:fs/promises';
+
+const value = process.env.OCR_API_URL?.trim();
+let api = '';
+if (value) {
+  const url = new URL(value);
+  const dev = !process.env.VERCEL && ['localhost','127.0.0.1'].includes(url.hostname) && url.protocol === 'http:';
+  if ((!dev && url.protocol !== 'https:') || url.username || url.password ||
+      url.search || url.hash || url.pathname !== '/') {
+    throw Error('OCR_API_URL phải là địa chỉ gốc HTTPS của API, không kèm đường dẫn hoặc mật khẩu.');
+  }
+  api = url.origin;
+} else console.warn('Chưa đặt OCR_API_URL. Giao diện sẽ thông báo chưa kết nối.');
+await mkdir('dist', {recursive: true});
+for (const name of ['index.html','app.js','style.css','mark.svg']) {
+  await copyFile('web/' + name, 'dist/' + name);
+}
+await writeFile('dist/config.json', JSON.stringify({api}));
