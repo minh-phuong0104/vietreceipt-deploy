@@ -36,7 +36,7 @@ Dùng Docker Compose v2. API mặc định giới hạn ở 4 vCPU, 8 GiB RAM, n
 Trong thư mục `backend`, sao chép `.env.example` thành `.env`. Điền các giá trị sau.
 
 - `WEB_ORIGIN` là địa chỉ giao diện chính xác, ví dụ `https://vietreceipt.example.com`. Chỉ cấu hình một origin. Các URL preview khác sẽ không được cấp CORS.
-- `OCR_ACCESS_CODE` là mã ngẫu nhiên riêng do quản trị viên tạo, tối thiểu 16 ký tự ASCII không có khoảng trắng. Có thể tạo bằng `python -c "import secrets; print(secrets.token_urlsafe(32))"`. Chia sẻ riêng cho người được phép dùng. Chỉ đặt mã trên máy chủ OCR. Giao diện yêu cầu nhập mã khi nhận diện.
+- `OCR_ACCESS_CODE` là mã ngẫu nhiên riêng do quản trị viên tạo, tối thiểu 13 ký tự ASCII không có khoảng trắng. Có thể tạo bằng `python -c "import secrets; print(secrets.token_urlsafe(32))"`. Chia sẻ riêng cho người được phép dùng. Chỉ đặt mã trên máy chủ OCR. Giao diện yêu cầu nhập mã khi nhận diện.
 - `OCR_DOCKERFILE` chọn một trong hai cách dưới đây.
 
 **Nếu có sẵn image đã tối ưu** trên chính máy chủ, kiểm tra bằng `docker image inspect vietreceipt-full:cpu`, rồi đặt `OCR_DOCKERFILE=Dockerfile.existing`. Bản này thêm cổng web vào image đã có. Nếu chuyển image sang máy khác, dùng `docker save -o vietreceipt-cpu.tar vietreceipt-full:cpu`, chuyển file bằng kênh riêng rồi chạy `docker load -i vietreceipt-cpu.tar` trên máy đích.

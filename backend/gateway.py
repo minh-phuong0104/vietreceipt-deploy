@@ -21,9 +21,9 @@ if (
     or host.username
 ):
     raise RuntimeError("Set WEB_ORIGIN to the exact HTTPS origin of the frontend")
-if len(code) < 16 or not code.isascii() or any(c <= 32 or c >= 127 for c in code):
+if len(code) < 13 or not code.isascii() or any(c <= 32 or c >= 127 for c in code):
     raise RuntimeError(
-        "Set OCR_ACCESS_CODE to at least 16 printable ASCII characters without spaces"
+        "Set OCR_ACCESS_CODE to at least 13 printable ASCII characters without spaces"
     )
 
 

@@ -180,7 +180,7 @@ $('form').onsubmit = async e => {
   e.preventDefault();
   if (!ready || busy || !file) return;
   const token = $('code').value.trim();
-  if (!/^[!-~]{16,}$/.test(token)) return message('error','Hãy kiểm tra lại mã truy cập.');
+  if (!/^[!-~]{13,}$/.test(token)) return message('error','Hãy kiểm tra lại mã truy cập.');
   busy = true;
   clearResults();
   controls();
