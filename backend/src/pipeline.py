@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from time import perf_counter
 from PIL import Image
 from . import layout, footer, schema, table
-from .config import CFG
+from .config import CFG, path
 from .model_manager import Manager
 from .preprocessing import prepare
 from .resources import missing
@@ -119,7 +119,9 @@ class Pipeline:
             attempt("prepare_png", lambda: im.save(file, compress_level=1))
 
         paddle_job = None
-        crop_mode = os.getenv("VIETRECEIPT_FOOTER_SCAN") == "roi"
+        scan_mode = os.getenv("VIETRECEIPT_FOOTER_SCAN", "full")
+        fast_mode = scan_mode == "fast" and max(im.size) > 1100
+        crop_mode = scan_mode == "roi" or fast_mode
         if "footer_ocr" not in gaps and not crop_mode:
             paddle_job = pool.submit(
                 attempt,
@@ -160,23 +162,35 @@ class Pipeline:
         if crop_mode and "footer_ocr" not in gaps:
             plan = attempt(
                 "footer_crop_plan",
-                lambda: footer.crop_plan(layout.fallback(lines, {}, im.size), im.size),
+                lambda: footer.crop_plan(layout.fallback(lines, {}, im.size), im.size, learned=fast_mode),
             )
             if plan is not None:
                 roi, expected, has_paid_check = plan
-                scanned = attempt(
-                    "paddle_footer_roi",
-                    lambda: manager.call("footer", worker_key="native_footer", image=img, roi=roi),
-                )
-                # Foreign receipts use Paddle evidence from the whole receipt
-                # to preserve currency and specialized item extraction.
-                verified_roi = (
-                    footer.crop_agrees(scanned, expected, has_paid_check)
-                    and not read_foreign_footer(scanned["page_rows"])
-                )
-                if verified_roi:
-                    native = scanned
+                scan_args = {"roi": roi, "explicit_crop": fast_mode}
+                protect_vat = fast_mode and footer.has_vat_cue(lines)
+                if fast_mode and not protect_vat:
+                    scan_args["max_side"] = 1200
+                def crop_candidate(mobile=False):
+                    suffix = "_mobile" if mobile else ""
+                    result = attempt(
+                        f"paddle_footer_roi{suffix}",
+                        lambda: manager.call("footer", worker_key="native_footer", image=img,
+                                             mobile=mobile, **scan_args),
+                    )
+                    # Preserve whole-page foreign currency and item extraction.
+                    if (footer.crop_agrees(result, expected, has_paid_check, allow_payment_cue=fast_mode)
+                            and not read_foreign_footer(result["page_rows"])):
+                        return result
+                    return None
+
+                if (fast_mode and not protect_vat and os.getenv("VIETRECEIPT_FOOTER_DETECTOR") == "mobile"
+                        and (path("footer_models") / "PP-OCRv5_mobile_det/inference.pdiparams").is_file()):
+                    native = crop_candidate(mobile=True)
+                if native is None:
+                    native = crop_candidate()
+                if native is not None:
                     out["footer_scan"] = "roi"
+                    out["footer_detector"] = native["detector"]
             if native is None:
                 native = attempt(
                     "paddle_footer",
@@ -334,7 +348,7 @@ class Pipeline:
 
                 paddle_rows = read_paddle_footer_lines(native, file, source)
             rows = paddle_rows or reader_rows
-            neighbors = footer.adjacent_payment_rows(native)
+            neighbors = footer.adjacent_payment_rows(native, reader_rows=reader_rows)
             if not rows and not neighbors:
                 has_region = any(region["label"] == "footer" for region in zones["regions"])
                 if has_region:

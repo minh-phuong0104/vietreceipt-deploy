@@ -33,6 +33,7 @@ if modal.is_local():
                 "UV_NO_CACHE": "1",
                 "VIETRECEIPT_CPUS": "4",
                 "VIETRECEIPT_FOOTER_SCAN": os.getenv("VIETRECEIPT_FOOTER_SCAN", "full"),
+                "VIETRECEIPT_FOOTER_DETECTOR": os.getenv("VIETRECEIPT_FOOTER_DETECTOR", "server"),
             }
         )
         .apt_install(

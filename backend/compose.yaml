@@ -31,6 +31,7 @@ services:
       PGUSER: vietreceipt
       PGPASSWORD: ${POSTGRES_PASSWORD:?Missing POSTGRES_PASSWORD}
       VIETRECEIPT_FOOTER_SCAN: ${VIETRECEIPT_FOOTER_SCAN:-full}
+      VIETRECEIPT_FOOTER_DETECTOR: ${VIETRECEIPT_FOOTER_DETECTOR:-server}
     depends_on:
       db:
         condition: service_healthy

@@ -19,13 +19,14 @@ EXPLICIT_FIELDS = tuple(
          r"gia tri (?:truoc thue|chua thue|tinh thue)|total before tax)\b"),
         ("subtotal", r"^(?:tong (?:cong )?tien hang|cong tien hang|tam tinh|sub\s*total)\b"),
         ("total_amount",
-         r"^(?:(?:tong|(?:so )?tien)(?: (?:cong|so|so tien|tien))? (?:can |phai )?thanh (?:toan|ton)|"
-         r"(?:can|phai) thanh toan|tong (?:sau thue|phai tra)|amount due|grand total)\b"),
+         r"^(?:(?:tong|(?:so )?ti(?:e)?n)(?: (?:(?:co?ng|so)(?: ti(?:e)?n)?|ti(?:e)?n))? (?:can |phai )?thanh (?:toan|ton)|"
+         r"(?:can|phai) thanh toan|tong (?:sau thue|phai tra)|amount due|grand total)\b"
+         r"|^(?:total(?: amount|\s*\(\s*vnd\s*\))?|payment)\s*(?::\s*)?(?=\d)"),
         ("discount",
          r"^(?:tong (?:tien )?(?:chiet khau|giam gia)|so tien giam gia|giam gia|chiet khau)\b"),
         ("tax_rate", r"^(?:thue suat|vat rate|tax rate)\b"),
         ("tax_amount",
-         r"^(?:(?:tong )?(?:so )?tien (?:thue|vat)|tong thue|thue (?:gtgt|vat|gia tri gia tang)|"
+         r"^(?:(?:tong )?(?:so )?tien (?:thue|vat)|tong thue|thue (?:gtgt|vat|gia tri gia t[ai]?ng)|"
          r"vat amount|vat(?=\s*[:%\d]))\b"),
     )
 )
@@ -43,14 +44,30 @@ SHORT_METHODS = {
 }
 
 
-def adjacent_payment_rows(native):
+def adjacent_payment_rows(native, *, reader_rows=()):
     """Recover explicit summary lines immediately above a Paddle payment box."""
     from bundles.footer_classifier.classifier_v2 import normalize
+    from footer_kie import amount_vnd
 
-    if not native or native.get("method") not in ("summary cue", "payment cue") or not native.get("box"):
+    if not native or not native.get("box"):
         return []
     rows = native.get("page_rows", [])
     if not rows:
+        return []
+    method = native.get("method")
+    if method == "bottom-quarter fallback":
+        reader_totals = {
+            value for row in reader_rows
+            if not row["boundary_review_required"] and EXPLICIT_TOTAL.search(normalize(row["text"]))
+            for value in amount_vnd(row["text"])
+        }
+        paddle_totals = {
+            value for row in rows if EXPLICIT_TOTAL.search(normalize(row["text"]))
+            for value in amount_vnd(row["text"])
+        }
+        if len(reader_totals) != 1 or reader_totals != paddle_totals:
+            return []
+    elif method not in ("summary cue", "payment cue"):
         return []
     top = native["box"][1]
     height = median(max(1, row["bbox"][3] - row["bbox"][1]) for row in rows)
@@ -64,7 +81,8 @@ def adjacent_payment_rows(native):
         text = normalize(row["text"])
         if not re.search(r"\d", text):
             continue
-        if any(cue.search(text) for _, cue in EXPLICIT_FIELDS):
+        if any(cue.search(text) for field, cue in EXPLICIT_FIELDS
+               if method != "bottom-quarter fallback" or field == "subtotal"):
             recovered.append(dict(
                 **row, line_id=f"paddle-before-payment-{i}", boundary_review_required=False,
                 ocr_source="paddle-payment-neighbor",
@@ -72,7 +90,7 @@ def adjacent_payment_rows(native):
     return recovered
 
 
-def crop_plan(layout, size):
+def crop_plan(layout, size, *, learned=False):
     """Choose a bottom crop with independent Reader evidence for the total."""
     from bundles.footer_classifier.classifier_v2 import normalize
     from footer_kie import amount_vnd, field_values
@@ -84,10 +102,13 @@ def crop_plan(layout, size):
     amounts = set()
     cash = set()
     change = set()
+    suggested = set()
     for row in footer_rows:
         text = normalize(row["text"])
         if EXPLICIT_TOTAL.search(text):
             amounts.update(amount_vnd(row["text"]))
+        elif learned and total_anchor_candidate(text):
+            suggested.update(amount_vnd(row["text"]))
         if re.match(r"^(?:tien mat|tien khach dua|khach dua|cash(?: paid| tendered)?)\b", text):
             cash.update(field_values("cash_paid", row["text"]))
         if re.match(r"^(?:tien thoi(?: lai)?|tra lai khach|tien thua|change)\b", text):
@@ -99,6 +120,8 @@ def crop_plan(layout, size):
             paid_check = paid - returned
     if not amounts and paid_check is not None:
         amounts.add(paid_check)
+    if learned and not amounts:
+        amounts.update(suggested)
     if len(amounts) != 1:
         return None
     expected = next(iter(amounts))
@@ -116,11 +139,38 @@ def crop_plan(layout, size):
 EXPLICIT_TOTAL = dict(EXPLICIT_FIELDS)["total_amount"]
 
 
-def crop_agrees(native, expected, has_paid_check=False):
+def total_anchor_candidate(text):
+    from .total_anchor import is_candidate
+
+    # An OCR error in the first word can leave the remaining explicit cue intact.
+    # Never take a paid-by-customer or previously paid line as the payable total.
+    if re.match(r"^(?:da|khach|nhan|tra|con)\b", text):
+        return False
+    return bool(re.match(r"^[a-z]{3,7} tien thanh toan\s*[:\d]", text)) or is_candidate(text)
+
+
+def has_vat_cue(lines):
+    from bundles.footer_classifier.classifier_v2 import normalize
+
+    return any(re.search(r"\b(?:vat|gtgt|thue)\b", normalize(line["text"])) for line in lines)
+
+
+def crop_agrees(native, expected, has_paid_check=False, *, allow_payment_cue=False):
     from bundles.footer_classifier.classifier_v2 import normalize
     from footer_kie import amount_vnd
 
-    if not native or native.get("method") != "summary cue":
+    if not native:
+        return False
+    if allow_payment_cue and native.get("method") == "payment cue":
+        if not has_paid_check:
+            return False
+        rows = [
+            row for row in adjacent_payment_rows(native)
+            if EXPLICIT_TOTAL.search(normalize(row["text"]))
+        ]
+        amounts = set().union(*(amount_vnd(row["text"]) for row in rows))
+        return amounts == {expected}
+    if native.get("method") != "summary cue":
         return False
     amounts = set()
     generic = set()
