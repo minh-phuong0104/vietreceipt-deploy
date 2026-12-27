@@ -92,6 +92,33 @@ def test_recover_total_above_payment_crop(classifier):
     assert values["total_amount"] == 42000
 
 
+def test_roi_requires_explicit_amount_and_independent_agreement(classifier):
+    rows = [
+        dict(label="table", text="Sản phẩm 1", bbox=[0, 200, 400, 240]),
+        dict(label="footer", text="Tổng thanh toán: 42.000đ", bbox=[0, 780, 400, 800]),
+        dict(label="footer", text="Tiền mặt", bbox=[0, 815, 400, 835]),
+    ]
+    roi, expected, paid = footer.crop_plan({"rows": rows}, (400, 1000))
+    assert roi == [0, 700, 400, 1000]
+    assert not paid
+    assert footer.crop_agrees({"method": "summary cue", "page_rows": lines("Tổng thanh toán 42.000đ")}, expected)
+    assert not footer.crop_agrees({"method": "summary cue", "page_rows": lines("Tổng thanh toán 43.000đ")}, expected)
+    assert footer.crop_plan({"rows": rows[1:]}, (400, 1000)) is None
+    rows[1]["text"] = "Tiền mặt: 50.000đ"
+    rows[2]["text"] = "Tiền thừa: 8.000đ"
+    _, expected, paid = footer.crop_plan({"rows": rows}, (400, 1000))
+    paddle = {"method": "summary cue", "page_rows": lines("Tổng cộng 42.000đ")}
+    assert paid and footer.crop_agrees(paddle, expected, paid)
+    assert not footer.crop_agrees({"method": "payment cue", "page_rows": rows[1:]}, expected, paid)
+
+
+def test_check_vat_from_printed_pretax_and_rate():
+    values = {"pre_tax_amount": 100000, "tax_rate": 8, "vat": 7500}
+    result = validate([], values)
+    check = next(row for row in result["checks"] if row["name"].startswith("Tiền thuế"))
+    assert check["expected"] == 8000 and check["valid"] is False
+
+
 def test_footer_status_and_zero_survive_web_export():
     result = schema.empty()
     result.update(status="partial", footer_status="NEEDS_REVIEW")

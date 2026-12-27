@@ -72,6 +72,69 @@ def adjacent_payment_rows(native):
     return recovered
 
 
+def crop_plan(layout, size):
+    """Choose a bottom crop with independent Reader evidence for the total."""
+    from bundles.footer_classifier.classifier_v2 import normalize
+    from footer_kie import amount_vnd, field_values
+
+    rows = layout["rows"]
+    footer_rows = [row for row in rows if row["label"] == "footer"]
+    if not footer_rows or not any(row["label"] == "table" for row in rows):
+        return None
+    amounts = set()
+    cash = set()
+    change = set()
+    for row in footer_rows:
+        text = normalize(row["text"])
+        if EXPLICIT_TOTAL.search(text):
+            amounts.update(amount_vnd(row["text"]))
+        if re.match(r"^(?:tien mat|tien khach dua|khach dua|cash(?: paid| tendered)?)\b", text):
+            cash.update(field_values("cash_paid", row["text"]))
+        if re.match(r"^(?:tien thoi(?: lai)?|tra lai khach|tien thua|change)\b", text):
+            change.update(field_values("change", row["text"]))
+    paid_check = None
+    if len(cash) == len(change) == 1:
+        paid, returned = next(iter(cash)), next(iter(change))
+        if 0 <= returned < paid:
+            paid_check = paid - returned
+    if not amounts and paid_check is not None:
+        amounts.add(paid_check)
+    if len(amounts) != 1:
+        return None
+    expected = next(iter(amounts))
+    if paid_check is not None and paid_check != expected:
+        return None
+    width, height = size
+    top = min(r["bbox"][1] for r in footer_rows)
+    heights = [max(1, r["bbox"][3] - r["bbox"][1]) for r in footer_rows]
+    start = max(0, int(top - 4 * median(heights)))
+    if start < height * 0.45 or height - start < 32:
+        return None
+    return [0, start, width, height], expected, paid_check is not None
+
+
+EXPLICIT_TOTAL = dict(EXPLICIT_FIELDS)["total_amount"]
+
+
+def crop_agrees(native, expected, has_paid_check=False):
+    from bundles.footer_classifier.classifier_v2 import normalize
+    from footer_kie import amount_vnd
+
+    if not native or native.get("method") != "summary cue":
+        return False
+    amounts = set()
+    generic = set()
+    for row in native.get("page_rows", ()):
+        text = normalize(row["text"])
+        if EXPLICIT_TOTAL.search(text):
+            amounts.update(amount_vnd(row["text"]))
+        elif has_paid_check and re.fullmatch(r"tong cong\s*:?\s*\d[\d., ]+\s*(?:d|₫|vnd)?", text):
+            generic.update(amount_vnd(row["text"]))
+    if has_paid_check and not amounts:
+        amounts = generic
+    return amounts == {expected}
+
+
 def synchronize_aliases(values):
     for alias, key in ALIASES.items():
         values[alias] = values[key]

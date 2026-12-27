@@ -35,6 +35,10 @@ def validate(items, f, vat_included=None, tolerance=None):
     check("Tổng dòng so với tiền hàng", s, sub)
     vat = f.get("vat")
     total = f.get("total_amount")
+    pre_tax, rate = f.get("pre_tax_amount"), f.get("tax_rate")
+    if pre_tax is not None and rate is not None and vat is not None:
+        expected_vat = float(Decimal(str(pre_tax)) * Decimal(str(rate)) / 100)
+        check("Tiền thuế theo thuế suất và tiền trước thuế", expected_vat, vat)
     candidates = {}
     if sub is not None:
         base = (

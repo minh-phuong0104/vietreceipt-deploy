@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 from io import BytesIO
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
@@ -118,7 +119,8 @@ class Pipeline:
             attempt("prepare_png", lambda: im.save(file, compress_level=1))
 
         paddle_job = None
-        if "footer_ocr" not in gaps:
+        crop_mode = os.getenv("VIETRECEIPT_FOOTER_SCAN") == "roi"
+        if "footer_ocr" not in gaps and not crop_mode:
             paddle_job = pool.submit(
                 attempt,
                 "paddle_footer",
@@ -154,6 +156,33 @@ class Pipeline:
             lines = []
         debug["lines"] = lines
         native = paddle_job.result() if paddle_job is not None else None
+        out["footer_scan"] = "full" if paddle_job is not None else None
+        if crop_mode and "footer_ocr" not in gaps:
+            plan = attempt(
+                "footer_crop_plan",
+                lambda: footer.crop_plan(layout.fallback(lines, {}, im.size), im.size),
+            )
+            if plan is not None:
+                roi, expected, has_paid_check = plan
+                scanned = attempt(
+                    "paddle_footer_roi",
+                    lambda: manager.call("footer", worker_key="native_footer", image=img, roi=roi),
+                )
+                # Foreign receipts use Paddle evidence from the whole receipt
+                # to preserve currency and specialized item extraction.
+                verified_roi = (
+                    footer.crop_agrees(scanned, expected, has_paid_check)
+                    and not read_foreign_footer(scanned["page_rows"])
+                )
+                if verified_roi:
+                    native = scanned
+                    out["footer_scan"] = "roi"
+            if native is None:
+                native = attempt(
+                    "paddle_footer",
+                    lambda: manager.call("footer", worker_key="native_footer", image=img),
+                )
+                out["footer_scan"] = "full"
         if manager.fallback_reason:
             debug["paddle_fallback"] = manager.fallback_reason
             warnings.append("oneDNN không khả dụng. PaddleOCR dùng CPU ở chế độ tương thích.")
@@ -382,6 +411,14 @@ class Pipeline:
             debug["footer"] = trace
             warnings.extend(trace["notes"])
             out["footer"].update(values)
+            out["footer_field_status"] = {
+                key: (
+                    "CONFLICT" if key in trace.get("reader_conflicts", {})
+                    else field["status"] if values[key] is None
+                    else "PRESENT"
+                )
+                for key, field in trace["fields"].items()
+            }
             disputed = any(
                 trace["fields"][key]["status"] == "AMBIGUOUS"
                 for key in ("subtotal", "pre_tax_amount", "tax_amount", "tax_rate", "discount", "payment_method")

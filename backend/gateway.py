@@ -1,12 +1,16 @@
 """Public HTTP entry point. The internal Streamlit routes stay private."""
 
+from inspect import iscoroutinefunction
 import os
 import secrets
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI
+from fastapi import FastAPI, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
+
+from src.receipt_api import mount_history, save_prediction
 
 code = os.environ.get("OCR_ACCESS_CODE", "").encode("utf8")
 origin = os.environ.get("WEB_ORIGIN", "").rstrip("/")
@@ -32,12 +36,18 @@ def create_app(predict, lifespan=None):
 
     @app.middleware("http")
     async def gate(request, call_next):
-        if request.url.path == "/predict":
+        path = request.url.path
+        if path == "/predict" or path == "/receipts" or path.startswith("/receipts/"):
             supplied = request.headers.get("authorization", "").encode("utf8")
             if not secrets.compare_digest(supplied, b"Bearer " + code):
-                return JSONResponse({"detail": "Unauthorized"}, status_code=401)
+                return JSONResponse(
+                    {"detail": "Unauthorized"}, status_code=401,
+                    headers={"Cache-Control": "no-store"},
+                )
+        if path == "/predict" or (request.method == "PATCH" and path.startswith("/receipts/")):
+            maximum = 31 * 1024**2 if path == "/predict" else 1024**2
             length = request.headers.get("content-length", "")
-            if not length.isdecimal() or len(length) > 12 or int(length) > 31 * 1024**2:
+            if not length.isascii() or not length.isdecimal() or len(length) > 12 or int(length) > maximum:
                 return JSONResponse(
                     {"detail": "Missing or excessive payload length"}, status_code=413
                 )
@@ -48,13 +58,22 @@ def create_app(predict, lifespan=None):
     app.add_middleware(
         CORSMiddleware,
         allow_origins=[origin],
-        allow_methods=["GET", "POST"],
+        allow_methods=["GET", "POST", "PATCH"],
         allow_headers=["Authorization", "Content-Type"],
+        expose_headers=["Content-Disposition"],
     )
 
     @app.get("/health")
     def health():
         return {"ready": True}
 
-    app.post("/predict")(predict)
+    @app.post("/predict")
+    async def predict_and_save(file: UploadFile):
+        if iscoroutinefunction(predict):
+            result = await predict(file)
+        else:
+            result = await run_in_threadpool(predict, file)
+        return await run_in_threadpool(save_prediction, result)
+
+    mount_history(app)
     return app

@@ -92,7 +92,29 @@ def dispatch(action, image=None, **kwargs):
         with Image.open(image) as source:
             width, height = source.size
             max_side = CFG.get("footer_max_side", 1800)
-            if max(width, height) <= max_side:
+            roi = kwargs.get("roi")
+            if roi is not None:
+                import numpy as np
+                from paddle_runtime import predict_region
+                from footer_layout import locate_footer, merge_footer_lines
+
+                crop = source.crop(roi).convert("RGB")
+                crop.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+                prediction = predict_region(engine, np.asarray(crop)[:, :, ::-1].copy(), roi)
+                full_lines = prediction["lines"]
+                region = locate_footer(full_lines, (height, width))
+                lines = merge_footer_lines(full_lines, [], region) if region else []
+                result = dict(
+                    box=None if region is None else region.box,
+                    method=None if region is None else region.method,
+                    row_geometry=group_rows(lines)[1:],
+                    lines=lines,
+                    full_lines=full_lines,
+                    layout_input_shape=prediction["ocr_input_shape"],
+                    footer_seconds=prediction["wall_s"],
+                    text="",
+                )
+            elif max(width, height) <= max_side:
                 result = read_footer(engine, Path(image), show_full=True)
             else:
                 with TemporaryDirectory() as folder:

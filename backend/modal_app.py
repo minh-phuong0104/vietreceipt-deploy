@@ -13,8 +13,13 @@ if modal.is_local():
     runtime = Path(os.environ["VIETRECEIPT_RUNTIME"]).resolve()
     web_image = (
         modal.Image.debian_slim(python_version="3.11")
-        .pip_install("fastapi==0.168.3", "python-multipart==0.0.37")
+        .pip_install(
+            "fastapi==0.168.3", "python-multipart==0.0.37", "psycopg[binary]==3.3.4",
+            "pyyaml==6.0.2", "pillow==10.4.0", "openpyxl==3.1.5",
+        )
         .add_local_file(root / "gateway.py", "/root/gateway.py")
+        .add_local_dir(root / "src", "/root/src", ignore=["**/__pycache__/**", "**/*.pyc"])
+        .add_local_file(root / "configs/config.yaml", "/root/configs/config.yaml")
     )
     engine_image = (
         modal.Image.from_registry("python:3.11-slim-bookworm")
@@ -27,6 +32,7 @@ if modal.is_local():
                 "UV_LINK_MODE": "copy",
                 "UV_NO_CACHE": "1",
                 "VIETRECEIPT_CPUS": "4",
+                "VIETRECEIPT_FOOTER_SCAN": os.getenv("VIETRECEIPT_FOOTER_SCAN", "full"),
             }
         )
         .apt_install(

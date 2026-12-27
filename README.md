@@ -76,6 +76,8 @@ Mở [giao diện](http://127.0.0.1:8080), chọn ảnh và nhập mã. Khi th�
 
 ## Thành phần
 
+Backend có thể lưu và duyệt lịch sử hóa đơn trên PostgreSQL. Xem [hợp đồng API cho frontend](docs/frontend-receipt-api.md) để cấu hình database, đọc danh sách, lưu bản sửa và tải Excel theo phiên bản.
+
 - `web/` và `build.mjs` tạo trang tĩnh và cấu hình kết nối. Build chỉ xuất các tệp giao diện được chỉ định.
 - `backend/web_api.py` cung cấp GET /health và POST /predict, dùng Bearer và trường multipart file. JSON trả về gồm receipt và xlsx dạng base64.
 - `backend/src/` chứa pipeline OCR tối ưu. `backend/api.py` và `backend/app.py` là các điểm vào nội bộ của bản gốc. Khi mở dịch vụ cho web, dùng web_api:app theo Dockerfile.
