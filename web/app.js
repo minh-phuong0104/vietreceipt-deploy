@@ -2,10 +2,18 @@ const $ = id => document.getElementById(id);
 const label = {
   seller_name: 'Cửa hàng', seller_address: 'Địa chỉ', seller_tax_id: 'Mã số thuế',
   phone: 'Điện thoại', receipt_id: 'Số hóa đơn', date: 'Ngày', time: 'Giờ', cashier_name: 'Thu ngân',
-  total_quantity: 'Tổng số lượng', subtotal: 'Tiền hàng', discount: 'Giảm giá',
-  vat: 'Thuế GTGT', service_charge: 'Phụ phí', total_amount: 'Tổng thanh toán',
+  total_quantity: 'Tổng số lượng', subtotal: 'Tiền hàng', pre_tax_amount: 'Tiền trước thuế', discount: 'Giảm giá',
+  vat: 'Tiền thuế GTGT', service_charge: 'Phụ phí', total_amount: 'Tổng thanh toán',
   customer_paid: 'Khách đưa', change: 'Tiền thừa', payment_method: 'Hình thức',
   paid_amount: 'Đã trả', tax_rate: 'Thuế suất (%)', currency: 'Đơn vị tiền tệ'
+};
+const paymentMethod = {
+  CASH:'Tiền mặt', CARD:'Thẻ', BANK_TRANSFER:'Chuyển khoản', E_WALLET:'Ví điện tử', QR:'Mã QR'
+};
+const footerNotice = {
+  NO_FOOTER:'Không tìm thấy vùng thanh toán trong ảnh. Nếu ảnh bị cắt, hãy chụp lại toàn bộ hóa đơn.',
+  NEEDS_REVIEW:'Thông tin thanh toán còn thiếu hoặc chưa nhất quán. Vui lòng đối chiếu với ảnh gốc.',
+  UNAVAILABLE:'Bước đọc thông tin thanh toán chưa hoàn tất. Vui lòng thử lại.'
 };
 let api, file, previewUrl, ready = false, busy = false;
 const urls = [];
@@ -162,7 +170,8 @@ async function render({receipt:r,xlsx}) {
   if (r.items.length) out.append(table(r.items.map(i=>[i.product_name,i.quantity,i.unit_price,i.discount,i.amount]),
     ['Tên sản phẩm','SL','Đơn giá','Giảm giá','Thành tiền']));
   else out.append(el('p','Chưa đọc được sản phẩm.'));
-  fields('Thanh toán',r.footer);
+  fields('Thanh toán',{...r.footer,payment_method:paymentMethod[r.footer.payment_method] ?? r.footer.payment_method});
+  if (footerNotice[r.footer_status]) out.append(el('p',footerNotice[r.footer_status],'warning'));
   const info = el('details');
   info.append(el('summary','Đối soát và thời gian xử lý'));
   for (const w of [...r.warnings,...r.validation.warnings]) info.append(el('p',w));
