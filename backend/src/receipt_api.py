@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 from copy import deepcopy
+from datetime import date
 from functools import lru_cache
 from typing import Annotated
 from uuid import UUID
@@ -10,6 +11,7 @@ import psycopg
 from fastapi import HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from .accounting import accounting_rows, summary, workbook
 from .config import CFG
 from .export import excel
 from .footer import ALIASES
@@ -145,6 +147,23 @@ def mount_history(app):
         with storage():
             rows = required_store().list(limit, offset)
         return {"receipts": rows, "limit": limit, "offset": offset}
+
+    def report_rows(start, end):
+        if start and end and start > end:
+            raise HTTPException(422, "start must be on or before end")
+        return accounting_rows(required_store(), start, end)
+
+    @app.get("/receipts/summary")
+    def spending(start: date | None = None, end: date | None = None):
+        with storage():
+            return summary(report_rows(start, end))
+
+    @app.get("/receipts/export.xlsx")
+    def export_history(start: date | None = None, end: date | None = None):
+        with storage():
+            data = workbook(report_rows(start, end))
+        return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"Content-Disposition": 'attachment; filename="vietreceipt.xlsx"'})
 
     @app.get("/receipts/{receipt_id}")
     def get_receipt(receipt_id: UUID, revision: int | None = Query(None, ge=1)):

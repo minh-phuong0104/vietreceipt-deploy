@@ -74,6 +74,26 @@ class ReceiptStore:
                 FROM receipts ORDER BY updated_at DESC, id DESC LIMIT %s OFFSET %s
             """, (limit, offset)).fetchall()
 
+    def accounting_rows(self):
+        with self.connect() as db, db.cursor(name="accounting_rows") as cursor:
+            cursor.execute("""
+                SELECT id, revision, current_result->>'image_name' AS image_name,
+                       current_result#>>'{header,receipt_id}' AS invoice_number,
+                       current_result#>>'{header,date}' AS invoice_date,
+                       current_result#>>'{header,seller_name}' AS seller_name,
+                       current_result#>>'{header,seller_tax_id}' AS seller_tax_id,
+                       current_result#>>'{footer,currency}' AS currency,
+                       current_result#>'{footer,subtotal}' AS subtotal,
+                       current_result#>'{footer,pre_tax_amount}' AS pre_tax_amount,
+                       current_result#>'{footer,tax_rate}' AS tax_rate,
+                       current_result#>'{footer,vat}' AS vat,
+                       current_result#>'{footer,discount}' AS discount,
+                       current_result#>'{footer,total_amount}' AS total_amount,
+                       current_result#>>'{footer,payment_method}' AS payment_method
+                FROM receipts ORDER BY updated_at DESC, id
+            """)
+            yield from cursor
+
     def get(self, receipt_id, revision=None):
         with self.connect() as db:
             if revision is None:

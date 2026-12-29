@@ -102,3 +102,52 @@ def test_requires_auth_and_valid_edits(history):
         "Access-Control-Request-Headers": "authorization,content-type",
     })
     assert preflight.status_code == 200
+
+
+def test_batch_reports_latest_revisions_by_tax_id_date_currency(history):
+    client, headers = history
+    files = [("files", ("a.jpg", b"a")), ("files", ("b.jpg", b"b"))]
+    assert client.post("/predict-batch", files=files).status_code == 401
+    assert client.post("/predict-batch", files=files + files, headers=headers).status_code == 422
+    batch = client.post("/predict-batch", files=files, headers=headers).json()["results"]
+    for i, entry in enumerate(batch):
+        assert entry["status"] == 200
+        path = "/receipts/" + entry["result"]["saved_receipt"]["id"]
+        edit = {"revision": 1, "header": {"seller_name": ["=Old", "=New"][i],
+                "seller_tax_id": ["0101234567-001", "0101234567001"][i],
+                "date": ["02/01/2026", "2026-01-03"][i]}}
+        assert client.patch(path, json=edit, headers=headers).status_code == 200
+    endpoint = "/receipts/summary"
+    assert client.get(endpoint).status_code == 401
+    assert client.get(endpoint + "?start=2026-02-01&end=2026-01-01", headers=headers).status_code == 422
+    data = client.get(endpoint, headers=headers).json()
+    assert data["receipt_count"] == 2
+    assert len(data["by_day"]) == 2
+    monthly = data["by_month"][0]
+    assert monthly["key"] == "2026-01" and monthly["total_amount"] == 216000
+    assert data["by_store"][0]["key"] == "mst:0101234567001" and len(data["by_store"]) == 1
+    assert data["by_vat_rate"][0]["vat"] == 16000
+    assert client.get(endpoint + "?end=2026-01-02", headers=headers).json()["receipt_count"] == 1
+    res = client.get("/receipts/export.xlsx", headers=headers)
+    sheet = load_workbook(BytesIO(res.content), read_only=True).active
+    rows = list(sheet.rows)
+    assert len(rows) == 3 and all(row[5].data_type == "s" for row in rows[1:])
+    assert {row[2].value for row in rows[1:]} == {"a.jpg", "b.jpg"}
+
+
+def test_accounting_keeps_unknowns_and_currencies_apart():
+    from src.accounting import invoice_day, store_key, summary
+    assert store_key({"seller_name": " Tạp   Hóa A ", "seller_tax_id": "?"}) == "name:tạp hóa a"
+    assert invoice_day("31/02/2026") is None
+    rows = [dict(day=None, seller_name=None, store_key="unknown", tax_rate=None,
+                 currency=currency, total_amount=amount, vat=vat)
+            for currency, amount, vat in (("USD", 2.5, None), ("VND", None, 0))]
+    usd, vnd = summary(rows)["by_store"]
+    assert usd["total_amount"] == 2.5 and usd["vat"] is None and usd["missing_vat"] == 1
+    assert vnd["total_amount"] is None and vnd["missing_total"] == 1 and vnd["vat"] == 0
+
+
+def test_payable_warns_when_neither_vat_scenario_matches():
+    result = validate([], {"subtotal": 100000, "vat": 8000, "total_amount": 109000})
+    payable = next(check for check in result["checks"] if check["name"] == "Tổng thanh toán")
+    assert payable["valid"] is False and payable["difference"] == -1000

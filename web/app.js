@@ -15,6 +15,7 @@ const footerNotice = {
   NEEDS_REVIEW:'Thông tin thanh toán còn thiếu hoặc chưa nhất quán. Vui lòng đối chiếu với ảnh gốc.',
   UNAVAILABLE:'Bước đọc thông tin thanh toán chưa hoàn tất. Vui lòng thử lại.'
 };
+let selected = [];
 let api, file, previewUrl, ready = false, busy = false;
 const urls = [];
 const display = value => value == null ? '—' :
@@ -72,17 +73,18 @@ function clearResults() {
 function select(next) {
   if (busy) return;
   clearResults();
+  selected = Array.from(next || []);
   file = null;
   if (previewUrl) URL.revokeObjectURL(previewUrl);
   $('file').value = '';
-  if (next) {
-    if (!['image/jpeg','image/png'].includes(next.type) || !next.size || next.size>30*1024**2)
-      message('error','Hãy chọn ảnh JPG hoặc PNG hợp lệ, tối đa 30 MB.');
-    else file = next;
+  if (selected.length) {
+    if (selected.length > 20 || selected.some(f => !['image/jpeg','image/png'].includes(f.type) || !f.size || f.size>30*1024**2))
+      message('error','Chọn tối đa 20 ảnh JPG hoặc PNG, mỗi ảnh tối đa 30 MiB.');
+    else file = selected[0];
   }
   $('preview').hidden = $('clear').hidden = !file;
   $('prompt').hidden = !!file;
-  message('filename',file ? file.name + ' · Bấm ảnh để đổi' : '');
+  message('filename',file ? (selected.length > 1 ? selected.length + ' ảnh · ' : '') + file.name + ' · Bấm ảnh để đổi' : '');
   if (file) $('preview').src = previewUrl = URL.createObjectURL(file);
   else $('preview').removeAttribute('src');
   controls();
@@ -90,14 +92,14 @@ function select(next) {
 $('status').onclick = check;
 $('clear').onclick = () => select(null);
 $('drop').onclick = () => $('file').click();
-$('file').onchange = e => select(e.target.files[0]);
+$('file').onchange = e => select(e.target.files);
 $('preview').onerror = () => { select(null); message('error','Không mở được ảnh này. Hãy chọn ảnh khác.'); };
 $('drop').ondragover = e => {e.preventDefault(); $('drop').classList.add('drag');};
 $('drop').ondragleave = () => $('drop').classList.remove('drag');
 $('drop').ondrop = e => {
   e.preventDefault();
   $('drop').classList.remove('drag');
-  select(e.dataTransfer.files[0]);
+  select(e.dataTransfer.files);
 };
 
 function table(rows, headers) {
@@ -123,8 +125,8 @@ function link(title, name, blob) {
   urls.push(a.href);
   return a;
 }
-async function markedImage(r) {
-  const img = await createImageBitmap(file,{imageOrientation:'none'});
+async function markedImage(r, original) {
+  const img = await createImageBitmap(original,{imageOrientation:'none'});
   const canvas = el('canvas');
   const scale = Math.min(1,2400/Math.max(img.width,img.height));
   canvas.width = Math.round(img.width*scale);
@@ -150,8 +152,9 @@ async function markedImage(r) {
   }
   return new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
 }
-async function render({receipt:r,xlsx}) {
+async function render({receipt:r,xlsx}, original) {
   const out = $('output');
+  if (selected.length > 1) out.append(el('h3', original.name));
   const currency = r.footer.currency || 'VND';
   const total = r.footer.total_amount;
   const summary = el('div',undefined,'summary');
@@ -180,7 +183,7 @@ async function render({receipt:r,xlsx}) {
   const downloads = el('div',undefined,'downloads');
   downloads.append(link('Tải JSON','receipt.json',new Blob([JSON.stringify(r,null,2)],{type:'application/json'})),
     link('Tải Excel','receipt.xlsx',new Blob([Uint8Array.from(atob(xlsx), c=>c.charCodeAt(0))],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})));
-  const png = await markedImage(r).catch(()=>null);
+  const png = await markedImage(r, original).catch(()=>null);
   if (png) downloads.append(link('Tải ảnh vùng','regions.png',png));
   out.append(downloads);
   out.hidden = false;
@@ -193,30 +196,40 @@ $('form').onsubmit = async e => {
   busy = true;
   clearResults();
   controls();
-  let seconds = 0;
+  let seconds = 0, current = 0;
   $('timer').textContent = 'Đang gửi ảnh';
   const tick = setInterval(()=>{
     seconds++;
     const text = seconds >= 15 ? 'Lần đầu sau khi máy chủ nghỉ có thể lâu hơn. ' : '';
-    $('timer').textContent = text+'Đã chờ '+seconds+' giây';
+    $('timer').textContent = 'Ảnh '+current+'/'+selected.length+' · '+text+'Đã chờ '+seconds+' giây';
   },1000);
   try {
-    const body = new FormData();
-    body.append('file',file);
-    const response = await fetch(api+'/predict',{method:'POST',headers:{Authorization:'Bearer '+token},
-      body,signal:AbortSignal.timeout(180000),redirect:'error',cache:'no-store'});
-    if (!response.ok) {
-      const errors = {
-        401:'Mã truy cập chưa đúng.',
-        413:'Ảnh vượt giới hạn của máy chủ.',
-        422:'Không đọc được ảnh này. Hãy thử ảnh khác.',
-        429:'Máy chủ đã đạt giới hạn lượt dùng. Vui lòng thử lại sau.',
-        503:'Máy chủ OCR đang bận hoặc tạm ngừng. Hãy thử lại sau.',
-        504:'Đã hết thời gian chờ máy chủ OCR. Hãy thử lại.'
-      };
-      return message('error',errors[response.status] || 'Lỗi xử lý ảnh. Hãy thử lại.');
+    for (const original of selected) {
+      current++;
+      seconds = 0;
+      try {
+        const body = new FormData();
+        body.append('file',original);
+        const response = await fetch(api+'/predict',{method:'POST',headers:{Authorization:'Bearer '+token},
+          body,signal:AbortSignal.timeout(180000),redirect:'error',cache:'no-store'});
+        if (!response.ok) {
+          const errors = {
+            401:'Mã truy cập chưa đúng.',
+            413:'Ảnh vượt giới hạn của máy chủ.',
+            422:'Không đọc được ảnh này. Hãy thử ảnh khác.',
+            429:'Máy chủ đã đạt giới hạn lượt dùng. Vui lòng thử lại sau.',
+            503:'Máy chủ OCR đang bận hoặc tạm ngừng. Hãy thử lại sau.',
+            504:'Đã hết thời gian chờ máy chủ OCR. Hãy thử lại.'
+          };
+          if (response.status === 401) { message('error',errors[401]); break; }
+          throw Error(errors[response.status] || 'Lỗi xử lý ảnh. Hãy thử lại.');
+        }
+        await render(await response.json(), original);
+      } catch (error) {
+        $('output').append(el('p', original.name+' · '+(error.name==='TimeoutError' ? 'Đã quá thời gian chờ.' : error.message), 'warning'));
+        $('output').hidden = false;
+      }
     }
-    await render(await response.json());
     if (innerWidth<=780) document.querySelector('.results').scrollIntoView({behavior:'smooth'});
   } catch (error) {
     message('error',error.name==='TimeoutError'?'Đã quá thời gian chờ. Hãy thử lại.':'Chưa nhận được kết quả. Hãy kiểm tra kết nối và thử lại.');

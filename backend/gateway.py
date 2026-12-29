@@ -5,7 +5,7 @@ import os
 import secrets
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, UploadFile
+from fastapi import FastAPI, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
@@ -37,15 +37,16 @@ def create_app(predict, lifespan=None):
     @app.middleware("http")
     async def gate(request, call_next):
         path = request.url.path
-        if path == "/predict" or path == "/receipts" or path.startswith("/receipts/"):
+        upload = path in ("/predict", "/predict-batch")
+        if upload or path == "/receipts" or path.startswith("/receipts/"):
             supplied = request.headers.get("authorization", "").encode("utf8")
             if not secrets.compare_digest(supplied, b"Bearer " + code):
                 return JSONResponse(
                     {"detail": "Unauthorized"}, status_code=401,
                     headers={"Cache-Control": "no-store"},
                 )
-        if path == "/predict" or (request.method == "PATCH" and path.startswith("/receipts/")):
-            maximum = 31 * 1024**2 if path == "/predict" else 1024**2
+        if upload or (request.method == "PATCH" and path.startswith("/receipts/")):
+            maximum = {"/predict": 31, "/predict-batch": 61}.get(path, 1) * 1024**2
             length = request.headers.get("content-length", "")
             if not length.isascii() or not length.isdecimal() or len(length) > 12 or int(length) > maximum:
                 return JSONResponse(
@@ -74,6 +75,19 @@ def create_app(predict, lifespan=None):
         else:
             result = await run_in_threadpool(predict, file)
         return await run_in_threadpool(save_prediction, result)
+
+    @app.post("/predict-batch")
+    async def batch(files: list[UploadFile]):
+        if not 1 <= len(files) <= 2:
+            raise HTTPException(422, "Expected one or two images per batch")
+        results = []
+        for file in files:
+            try:
+                result = await predict_and_save(file)
+                results.append({"filename": file.filename, "status": 200, "result": result})
+            except HTTPException as exc:
+                results.append({"filename": file.filename, "status": exc.status_code})
+        return {"results": results}
 
     mount_history(app)
     return app

@@ -54,3 +54,17 @@ Dùng database kiểm thử. Test tạo schema riêng, kiểm tra lưu và đọ
 | 001355, 001394, MC_000022 | 12,16–72,75 s | 15,96–84,01 s | Quay lại đọc toàn trang, giữ đúng các giá trị có đáp án |
 
 So sánh trên macOS ARM64 với worker 4 CPU, qua các lượt đo riêng. Đây là hồi quy nội bộ, chưa đủ để cam kết 15 giây hoặc độ chính xác trên ảnh mới. Chế độ mặc định vẫn quét đầy đủ cho tới khi nhóm xác nhận chất lượng trên tập end-to-end và hạ tầng deploy. Bản thử vẫn có hai ca Table không nhận ra dòng sản phẩm.
+
+## Upload nhiều ảnh và báo cáo cho kế toán
+
+Trang web cho chọn tới 20 ảnh, tối đa 30 MiB/ảnh. Trình duyệt gửi từng ảnh tới `POST /predict`, hiển thị kết quả và lỗi theo tên file. Mỗi ảnh có thời gian chờ riêng. Số worker OCR trên Modal vẫn là một.
+
+| API có Bearer token | Kết quả |
+|---|---|
+| `POST /predict-batch` | Gửi 1–2 phần multipart cùng tên `files`, tối đa 30 MiB/ảnh. Trả về `results` theo thứ tự upload. Mỗi phần tử có `filename`, `status` và, nếu thành công, `result` cùng cấu trúc như `/predict`. Ảnh thành công được lưu độc lập. Khi cần gửi lại, chỉ chọn ảnh lỗi. |
+| `GET /receipts/summary` | Tổng hợp phiên bản mới nhất theo ngày, tháng, cửa hàng và thuế suất. Trả `receipt_count`, `by_day`, `by_month`, `by_store`, `by_vat_rate`. |
+| `GET /receipts/export.xlsx` | XLSX có một dòng cho mỗi hóa đơn, gồm cửa hàng, MST, ngày, tiền hàng, tiền trước thuế, VAT, giảm giá, phương thức và tổng thanh toán. |
+
+Cả hai API báo cáo nhận `?start=2026-01-01&end=2026-01-31` (hai đầu mút đều tính, có thể bỏ từng mốc). Ngày tính theo hóa đơn. Khi chưa lọc, các hóa đơn thiếu ngày nằm trong nhóm ngày rỗng. Khi lọc ngày, các hóa đơn đó được bỏ qua.
+
+Mỗi nhóm tách theo tiền tệ, mặc định VND khi thiếu ký hiệu như trên màn hình kết quả. Tổng chỉ cộng giá trị đã biết. `missing_total` và `missing_vat` đếm hóa đơn thiếu dữ liệu. Nếu cả nhóm thiếu một trường tiền thì tổng của trường đó là `null`. MST gồm 10 hoặc 13 chữ số, giữ số 0 ở đầu và mã chi nhánh. Hóa đơn thiếu MST hợp lệ được nhóm riêng theo tên đã chuẩn hóa chữ hoa/thường và khoảng trắng. Có thể sửa MST để nhập hóa đơn vào đúng nhóm. Công cụ đang dùng một thuế suất ở cấp hóa đơn.
